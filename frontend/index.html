@@ -1,0 +1,397 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PesaCore Cloud v2.1 — Hardened Ledger & Operations Console</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    .container { max-width: 1120px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 1.75rem; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .badge { padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #1e293b; border: 1px solid var(--border); }
+    .badge.ok { color: var(--green); border-color: rgba(16,185,129,0.4); }
+    .badge.failover { color: var(--amber); border-color: rgba(245,158,11,0.5); }
+    .badge.down { color: var(--red); border-color: rgba(239,68,68,0.5); }
+
+    .api-bar { display: flex; gap: 10px; margin-bottom: 20px; background: var(--card); padding: 12px; border-radius: 10px; border: 1px solid var(--border); flex-wrap: wrap; }
+    .api-bar input { flex: 1; min-width: 240px; background: #0f172a; border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: 6px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; margin-bottom: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; color: var(--accent); }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select { width: 100%; background: #0f172a; border: 1px solid var(--border); color: var(--text); padding: 9px 10px; border-radius: 6px; font-size: 0.9rem; }
+    .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    button { cursor: pointer; border: none; border-radius: 7px; padding: 9px 14px; font-weight: 600; font-size: 0.85rem; transition: opacity 0.15s; }
+    button:hover { opacity: 0.9; }
+    .btn-primary { background: var(--accent); color: #082f49; }
+    .btn-green { background: var(--green); color: #022c22; }
+    .btn-red { background: var(--red); color: #fff; }
+    .btn-amber { background: var(--amber); color: #451a03; }
+    .btn-ghost { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    .log { background: #020617; border: 1px solid var(--border); border-radius: 10px; padding: 12px; height: 220px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: 0.8rem; line-height: 1.5; }
+    .log-ok { color: #34d399; }
+    .log-warn { color: #fbbf24; }
+    .log-err { color: #f87171; }
+    .log-info { color: #93c5fd; }
+    .pill { display: inline-block; margin-top: 8px; font-size: 0.78rem; color: var(--green); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>PesaCore Cloud v2.1</h1>
+        <div class="subtitle">Row-Locked ACID • Exact Decimal • Signed JWT + bcrypt • Idempotency SHA-256 • X-Request-ID • Financial Audit</div>
+      </div>
+      <div id="statusBadge" class="badge">Connecting...</div>
+    </header>
+
+    <div class="api-bar">
+      <input id="apiUrl" type="text" placeholder="https://your-pesacore.onrender.com" />
+      <button class="btn-primary" onclick="manualConnect()">Connect / Refresh</button>
+    </div>
+
+    <div class="grid">
+      <!-- JWT Auth + Accounts -->
+      <div class="card">
+        <h2>1. Authenticate (JWT + bcrypt)</h2>
+        <label>Account</label>
+        <select id="loginAccount" onchange="syncDemoPin()">
+          <option value="ACC-1001">ACC-1001 (Brandon — Demo PIN: 1234)</option>
+          <option value="ACC-1002">ACC-1002 (KazzyGrid — Demo PIN: 5678)</option>
+        </select>
+        <label>PIN (Verified via bcrypt on Server)</label>
+        <input id="loginPin" type="password" value="1234" />
+        <div class="row">
+          <button class="btn-primary" onclick="loginJwt()">Issue Short-Lived JWT</button>
+        </div>
+        <div id="authState" class="pill" style="color:var(--muted);">Not authenticated yet</div>
+
+        <h2 style="margin-top:18px;">Live Balances (Decimal)</h2>
+        <table>
+          <thead><tr><th>Account</th><th>Owner</th><th>Balance (KES)</th></tr></thead>
+          <tbody id="accountsBody"><tr><td colspan="3" style="color:var(--muted)">Waiting for API...</td></tr></tbody>
+        </table>
+      </div>
+
+      <!-- Transfer Form -->
+      <div class="card">
+        <h2>2. ACID Transfer (Decimal + Idempotency)</h2>
+        <label>Sender Account</label>
+        <select id="sender">
+          <option value="ACC-1001">ACC-1001 (Brandon)</option>
+          <option value="ACC-1002">ACC-1002 (KazzyGrid)</option>
+        </select>
+        <label>Receiver Account</label>
+        <select id="receiver">
+          <option value="ACC-1002">ACC-1002 (KazzyGrid)</option>
+          <option value="ACC-1001">ACC-1001 (Brandon)</option>
+          <option value="ACC-9999">ACC-9999 (Vault_Admin)</option>
+        </select>
+        <label>Amount (KES — Exact Decimal)</label>
+        <input id="amount" type="text" value="150.50" />
+        <label>Idempotency Key (reuse with new amount to trigger HTTP 422)</label>
+        <input id="idemKey" type="text" value="tx-demo-001" />
+        <div class="row">
+          <button class="btn-green" onclick="sendTransfer()">Send Transfer</button>
+          <button class="btn-ghost" onclick="newIdemKey()">New Key</button>
+        </div>
+      </div>
+
+      <!-- Security, Audit & Chaos Simulator -->
+      <div class="card">
+        <h2>3. Security, Audit & Chaos Simulator</h2>
+        <p style="font-size:0.84rem; color:var(--muted); margin-top:0;">
+          Verify bank-grade defenses and ledger integrity live.
+        </p>
+        <div class="row">
+          <button class="btn-primary" onclick="runAudit()">Run Financial Audit</button>
+          <button class="btn-amber" onclick="simulateIdor()">IDOR Attack (403)</button>
+        </div>
+        <div class="row">
+          <button class="btn-amber" onclick="simulateIdemTamper()">Idempotency Tamper (422)</button>
+          <button class="btn-amber" onclick="simulateRateLimit()">Rate-Limit Storm (429)</button>
+        </div>
+        <div class="row">
+          <button class="btn-red" onclick="crashPrimary()">Crash Primary DB</button>
+          <button class="btn-green" onclick="recoverPrimary()">Recover Primary DB</button>
+          <button class="btn-ghost" onclick="resetRateLimit()">Reset Limiter</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Console Log -->
+    <div class="card" style="margin-bottom:20px;">
+      <h2>Live Event, Audit & Trace Log (with X-Request-ID)</h2>
+      <div id="logBox" class="log"></div>
+    </div>
+
+    <!-- Recent Ledger -->
+    <div class="card">
+      <h2>Recent Ledger Entries</h2>
+      <table>
+        <thead><tr><th>Sender</th><th>Receiver</th><th>Amount</th><th>Idempotency Key</th><th>Engine</th></tr></thead>
+        <tbody id="ledgerBody"><tr><td colspan="5" style="color:var(--muted)">No transfers yet</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    // Auto-detect environment: localhost -> local FastAPI, GitHub Pages -> Render API
+    const PROD_API_URL = "https://pesacore-api.onrender.com";
+    const isLocalHost = ["localhost", "127.0.0.1", ""].includes(window.location.hostname);
+    const urlParamApi = new URLSearchParams(window.location.search).get("api");
+    document.getElementById("apiUrl").value = urlParamApi || (isLocalHost ? "http://127.0.0.1:8000" : PROD_API_URL);
+
+    const getApi = () => document.getElementById("apiUrl").value.replace(/\/+$/, "");
+    const logBox = document.getElementById("logBox");
+    let jwtToken = null;
+    let jwtAccount = null;
+    let coldStartTimer = null;
+    let retryCount = 0;
+    const MAX_COLD_RETRIES = 15;
+
+    function log(msg, type = "info") {
+      const time = new Date().toLocaleTimeString();
+      const div = document.createElement("div");
+      div.className = `log-${type}`;
+      div.textContent = `[${time}] ${msg}`;
+      logBox.prepend(div);
+    }
+
+    function reqTag(res) {
+      const id = res.headers.get("X-Request-ID");
+      return id ? ` [req:${id}]` : "";
+    }
+
+    function syncDemoPin() {
+      const acc = document.getElementById("loginAccount").value;
+      document.getElementById("loginPin").value = acc === "ACC-1001" ? "1234" : "5678";
+    }
+
+    function newIdemKey() {
+      const k = "tx-" + Math.random().toString(36).slice(2, 10);
+      document.getElementById("idemKey").value = k;
+      log(`Generated new Idempotency-Key: ${k}`, "info");
+    }
+
+    function manualConnect() {
+      clearTimeout(coldStartTimer);
+      retryCount = 0;
+      refreshAll();
+    }
+
+    async function refreshAll() {
+      clearTimeout(coldStartTimer);
+      try {
+        const [hRes, aRes, lRes] = await Promise.all([
+          fetch(`${getApi()}/health`),
+          fetch(`${getApi()}/accounts`),
+          fetch(`${getApi()}/ledger`),
+        ]);
+        if (!hRes.ok) throw new Error(`HTTP ${hRes.status}`);
+
+        if (retryCount > 0) {
+          log(`Server awake and connected after ${retryCount} retries!`, "ok");
+        }
+        retryCount = 0;
+
+        const health = await hRes.json();
+        const badge = document.getElementById("statusBadge");
+        badge.textContent = health.failover_active
+          ? `FAILOVER (${health.engine} | ${health.rate_limiter})`
+          : `ONLINE (${health.engine} | ${health.rate_limiter})`;
+        badge.className = "badge " + (health.failover_active ? "failover" : "ok");
+
+        const accData = await aRes.json();
+        document.getElementById("accountsBody").innerHTML = accData.accounts
+          .map(a => `<tr><td>${a.account_id}</td><td>${a.owner}</td><td>${Number(a.balance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>`)
+          .join("");
+
+        const ledData = await lRes.json();
+        document.getElementById("ledgerBody").innerHTML = ledData.entries.length
+          ? ledData.entries
+              .map(e => `<tr><td>${e.sender}</td><td>${e.receiver}</td><td>${Number(e.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>${e.idem_key || "-"}</td><td>${e.engine}</td></tr>`)
+              .join("")
+          : `<tr><td colspan="5" style="color:var(--muted)">No transfers yet</td></tr>`;
+      } catch (err) {
+        const badge = document.getElementById("statusBadge");
+        if (retryCount < MAX_COLD_RETRIES) {
+          retryCount++;
+          badge.textContent = `WAKING SERVER... (retry ${retryCount}/${MAX_COLD_RETRIES})`;
+          badge.className = "badge failover";
+          if (retryCount === 1) {
+            log(`API sleeping or starting up at ${getApi()} — auto-retrying every 5s (Render free tier cold start takes ~30-50s)...`, "warn");
+          }
+          coldStartTimer = setTimeout(refreshAll, 5000);
+        } else {
+          badge.textContent = "OFFLINE / UNREACHABLE";
+          badge.className = "badge down";
+          log(`Could not reach ${getApi()} after ${MAX_COLD_RETRIES} retries. Check server or CORS settings.`, "err");
+        }
+      }
+    }
+
+    async function loginJwt() {
+      const account_id = document.getElementById("loginAccount").value;
+      const pin = document.getElementById("loginPin").value;
+      try {
+        const res = await fetch(`${getApi()}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ account_id, pin }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          log(`AUTH FAILED (${res.status}): ${data.detail}${reqTag(res)}`, "err");
+          return false;
+        }
+        jwtToken = data.access_token;
+        jwtAccount = data.account_id;
+        document.getElementById("sender").value = account_id;
+        const el = document.getElementById("authState");
+        el.style.color = "var(--green)";
+        el.textContent = `JWT Active for ${data.account_id} (${data.owner}) — expires in ${data.expires_in_minutes}m`;
+        log(`JWT issued for ${data.account_id} via bcrypt${reqTag(res)}`, "ok");
+        return true;
+      } catch (e) {
+        log(`Login error: ${e.message}`, "err");
+        return false;
+      }
+    }
+
+    async function ensureAuth() {
+      return jwtToken ? true : await loginJwt();
+    }
+
+    async function sendTransfer() {
+      if (!(await ensureAuth())) return;
+      const sender = document.getElementById("sender").value;
+      const receiver = document.getElementById("receiver").value;
+      const amount = document.getElementById("amount").value.trim();
+      const idemKey = document.getElementById("idemKey").value.trim();
+
+      try {
+        const res = await fetch(`${getApi()}/transfer`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${jwtToken}`,
+            ...(idemKey ? { "Idempotency-Key": idemKey } : {}),
+          },
+          body: JSON.stringify({ sender, receiver, amount }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          log(`HTTP ${res.status}: ${data.detail}${reqTag(res)}`, "err");
+        } else if (data.replayed) {
+          log(`IDEMPOTENT REPLAY (no double charge!) key=${idemKey}${reqTag(res)}`, "warn");
+        } else {
+          log(`COMMITTED ${sender} -> ${receiver} KES ${data.amount} via ${data.engine}${reqTag(res)}`, "ok");
+        }
+        refreshAll();
+      } catch (e) {
+        log(`Transfer failed: ${e.message}`, "err");
+      }
+    }
+
+    async function runAudit() {
+      try {
+        const res = await fetch(`${getApi()}/audit/reconcile`);
+        const data = await res.json();
+        const type = data.balanced ? "ok" : "err";
+        log(
+          `FINANCIAL AUDIT -> ${data.status} | Total: KES ${data.total_balance} | Expected: KES ${data.expected_liquidity} | Discrepancy: ${data.discrepancy} | Entries: ${data.ledger_entries}${reqTag(res)}`,
+          type
+        );
+      } catch (e) {
+        log(`Audit failed: ${e.message}`, "err");
+      }
+    }
+
+    async function simulateIdor() {
+      if (!(await ensureAuth())) return;
+      const res = await fetch(`${getApi()}/transfer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${jwtToken}` },
+        body: JSON.stringify({ sender: "ACC-9999", receiver: jwtAccount, amount: "50000.00" }),
+      });
+      const data = await res.json();
+      log(`IDOR ATTACK TEST -> HTTP ${res.status}: ${data.detail}${reqTag(res)}`, res.status === 403 ? "ok" : "err");
+    }
+
+    async function simulateIdemTamper() {
+      if (!(await ensureAuth())) return;
+      const key = "tamper-" + Math.random().toString(36).slice(2, 8);
+      await fetch(`${getApi()}/transfer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${jwtToken}`, "Idempotency-Key": key },
+        body: JSON.stringify({ sender: jwtAccount, receiver: "ACC-1002", amount: "10.00" }),
+      });
+      const res2 = await fetch(`${getApi()}/transfer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${jwtToken}`, "Idempotency-Key": key },
+        body: JSON.stringify({ sender: jwtAccount, receiver: "ACC-1002", amount: "999.00" }),
+      });
+      const data2 = await res2.json();
+      log(`IDEMPOTENCY TAMPER TEST -> HTTP ${res2.status}: ${data2.detail}${reqTag(res2)}`, res2.status === 422 ? "ok" : "err");
+      refreshAll();
+    }
+
+    async function simulateRateLimit() {
+      if (!(await ensureAuth())) return;
+      log("Firing 18 rapid authenticated transfer requests...", "warn");
+      let blocked = 0;
+      for (let i = 0; i < 18; i++) {
+        const res = await fetch(`${getApi()}/transfer`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${jwtToken}` },
+          body: JSON.stringify({ sender: jwtAccount, receiver: "ACC-1002", amount: "1.00" }),
+        });
+        if (res.status === 429) blocked++;
+      }
+      log(`Rate-limit storm complete: ${blocked} / 18 requests blocked with HTTP 429!`, blocked > 0 ? "ok" : "warn");
+      refreshAll();
+    }
+
+    async function crashPrimary() {
+      const res = await fetch(`${getApi()}/chaos/crash-primary`, { method: "POST" });
+      const data = await res.json();
+      log(`CHAOS: ${data.message}${reqTag(res)}`, "warn");
+      refreshAll();
+    }
+
+    async function recoverPrimary() {
+      const res = await fetch(`${getApi()}/chaos/recover-primary`, { method: "POST" });
+      const data = await res.json();
+      log(`RECOVERY: ${data.message}${reqTag(res)}`, "ok");
+      refreshAll();
+    }
+
+    async function resetRateLimit() {
+      const res = await fetch(`${getApi()}/chaos/reset-rate-limit`, { method: "POST" });
+      log(`Rate limiter buckets cleared.${reqTag(res)}`, "info");
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>
